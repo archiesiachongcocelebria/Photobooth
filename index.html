@@ -10,6 +10,7 @@
   body { font-family:system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); height:100vh; height:100dvh; overflow:hidden; }
   .screen { display:none; height:100%; flex-direction:column; align-items:center; justify-content:center; gap:2vh; padding:2vh 2vw; }
   .screen.active { display:flex; }
+  #start { justify-content:safe center; overflow-y:auto; }
   h1 { font-size:clamp(28px,6vw,64px); text-align:center; }
   p { color:var(--muted); text-align:center; }
   button, .btn { font:inherit; font-weight:600; border:0; border-radius:999px; padding:14px 28px; cursor:pointer; background:var(--panel); color:var(--text); }
@@ -17,6 +18,9 @@
   button.on { outline:3px solid var(--accent); }
   button:disabled { opacity:.5; cursor:default; }
   .row { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:center; }
+  #filters { display:flex; gap:8px; width:100%; overflow-x:auto; padding:4px; flex:none; }
+  #filters button { flex:none; padding:4px; border-radius:12px; font-size:.8rem; display:flex; flex-direction:column; align-items:center; gap:4px; }
+  #filters canvas { width:76px; height:76px; border-radius:8px; }
   .corner { position:fixed; top:10px; right:10px; display:flex; gap:8px; z-index:5; }
   .corner button { padding:8px 14px; opacity:.6; }
 
@@ -76,12 +80,7 @@
 
 <section class="screen" id="review">
   <img id="result" alt="Your photos">
-  <div class="row" id="filters">
-    <button data-filter="none">Original</button>
-    <button data-filter="bw">Black &amp; white</button>
-    <button data-filter="sepia">Sepia</button>
-    <button data-filter="warm">Warm</button>
-  </div>
+  <div id="filters"></div>
   <div class="row">
     <button id="retakeBtn">Retake</button>
     <button id="downloadBtn">Download</button>
@@ -102,8 +101,8 @@
   <label>Countdown seconds <input type="number" id="s_seconds" min="1" max="15"></label>
   <label>Mirror the camera <input type="checkbox" id="s_mirror"></label>
   <label>Camera <select id="s_camera"></select></label>
-  <label>Auto-download every result <input type="checkbox" id="s_autosave"></label>
-  <label>Open print window automatically <input type="checkbox" id="s_autoprint"></label>
+  <label>Auto-download when guest taps Done <input type="checkbox" id="s_autosave"></label>
+  <label>Print when guest taps Done <input type="checkbox" id="s_autoprint"></label>
   <label>Settings PIN (blank = none) <input type="password" id="s_pin" inputmode="numeric"></label>
   <div class="row" style="margin-top:16px">
     <button id="clearImages">Remove logo &amp; overlay</button>
@@ -134,7 +133,29 @@ const LAYOUTS = {
   grid:   { shots:4, w:1200, h:1800, slots:[0,1,2,3].map(i => [50 + (i%2)*560, 50 + Math.floor(i/2)*760, 540, 740]) },
   single: { shots:1, w:1800, h:1200, slots:[[50, 50, 1700, 930]] },
 };
-const FILTERS = { none:null, bw:[0,0,0], sepia:[1.07,.9,.68], warm:[1.08,1,.9] };
+const FILTERS = {
+  none:     ['Original', 'none'],
+  vintage:  ['Vintage', 'sepia(.45) contrast(.9) brightness(1.06) saturate(1.25)'],
+  classic:  ['Classic', 'grayscale(1) contrast(1.25) brightness(1.03)'],
+  bw:       ['Black & white', 'grayscale(1)'],
+  noir:     ['Noir', 'grayscale(1) contrast(1.6) brightness(.9)'],
+  silver:   ['Silver', 'grayscale(1) contrast(.9) brightness(1.18)'],
+  sepia:    ['Sepia', 'sepia(1)'],
+  retro:    ['Retro', 'sepia(.3) saturate(1.4) contrast(1.05)', '#ff8a3d', 'soft-light'],
+  film:     ['Film', 'contrast(1.1) saturate(.85)', '#1d3b5c', 'screen'],
+  faded:    ['Faded', 'contrast(.8) brightness(1.12) saturate(.75)'],
+  warm:     ['Warm', 'sepia(.25) saturate(1.35) brightness(1.03)'],
+  golden:   ['Golden', 'brightness(1.05) saturate(1.15)', '#ffc04d', 'soft-light'],
+  cool:     ['Cool', 'hue-rotate(12deg) saturate(.9) brightness(1.05)'],
+  ocean:    ['Ocean', 'saturate(1.05)', '#1f8fd6', 'soft-light'],
+  rosy:     ['Rosy', 'brightness(1.06) saturate(1.05)', '#ff6fa5', 'soft-light'],
+  lavender: ['Lavender', 'brightness(1.06) saturate(.9)', '#9b6bff', 'soft-light'],
+  pastel:   ['Pastel', 'brightness(1.18) contrast(.85) saturate(.85)', '#ffd6e8', 'multiply'],
+  vivid:    ['Vivid', 'saturate(1.6) contrast(1.12)'],
+  soft:     ['Soft', 'brightness(1.12) contrast(.88) saturate(.9)'],
+  drama:    ['Drama', 'contrast(1.4) saturate(1.2) brightness(.92)'],
+};
+const VIGNETTE = ['vintage', 'noir', 'retro', 'drama'];
 const IDLE_MS = 90000;
 
 const defaults = { title:'Photo Booth', footer:'Thanks for coming!', date:true, frame:'#ffffff', accent:'#ff4f7b',
@@ -253,7 +274,7 @@ async function run() {
     return;
   }
   if (id !== session) return;
-  shots = []; filter = 'none'; savedId = null;
+  shots = []; savedId = null; filter = 'none';
   preview();
   const total = LAYOUTS[cfg.layout].shots;
   for (let n = 0; n < total; n++) {
@@ -272,28 +293,53 @@ async function run() {
     if (id !== session) return;
   }
   show('review');
+  thumbnails();
   await render();
   await save();
-  if (cfg.autosave) download(resultURL);
-  if (cfg.autoprint) print4x6();
 }
 
 /* ---------- composing the print ---------- */
-function filtered(src) {
-  if (filter === 'none') return src;
+function filtered(src, name = filter) {
+  if (name === 'none') return src;
+  const [, adjust, tint, blend] = FILTERS[name];
   const c = document.createElement('canvas');
   c.width = src.width; c.height = src.height;
   const g = c.getContext('2d');
+  g.filter = adjust;
   g.drawImage(src, 0, 0);
-  const img = g.getImageData(0, 0, c.width, c.height), d = img.data, m = FILTERS[filter];
-  for (let i = 0; i < d.length; i += 4) {
-    const y = .299*d[i] + .587*d[i+1] + .114*d[i+2];
-    if (filter === 'bw') d[i] = d[i+1] = d[i+2] = y;
-    else if (filter === 'sepia') { d[i] = y*m[0]; d[i+1] = y*m[1]; d[i+2] = y*m[2]; }
-    else { d[i] *= m[0]; d[i+1] *= m[1]; d[i+2] *= m[2]; }
+  g.filter = 'none';
+  if (tint) {
+    g.globalCompositeOperation = blend;
+    g.globalAlpha = .75; g.fillStyle = tint; g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
   }
-  g.putImageData(img, 0, 0);
+  if (VIGNETTE.includes(name)) {       // darkened corners
+    const x = c.width / 2, y = c.height / 2, r = Math.hypot(x, y);
+    const v = g.createRadialGradient(x, y, r * .5, x, y, r);
+    v.addColorStop(0, 'rgba(20,10,0,0)'); v.addColorStop(1, 'rgba(20,10,0,.5)');
+    g.fillStyle = v; g.fillRect(0, 0, c.width, c.height);
+  }
   return c;
+}
+function setFilter(name) {
+  filter = name;
+  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('on', b.dataset.filter === name));
+}
+// A small sample of the guest's first photo in every filter
+function thumbnails() {
+  const src = shots[0], side = Math.min(src.width, src.height);
+  const small = document.createElement('canvas');
+  small.width = small.height = 160;
+  small.getContext('2d').drawImage(src, (src.width - side) / 2, (src.height - side) / 2, side, side, 0, 0, 160, 160);
+  $('filters').replaceChildren(...Object.entries(FILTERS).map(([key, [label]]) => {
+    const b = document.createElement('button'), t = document.createElement('canvas');
+    t.width = t.height = 160;
+    t.getContext('2d').drawImage(filtered(small, key), 0, 0);
+    b.dataset.filter = key; b.append(t, label);
+    return b;
+  }));
+  $('filters').scrollLeft = 0;
+  setFilter('none');
 }
 async function render() {
   const L = LAYOUTS[cfg.layout];
@@ -326,7 +372,6 @@ async function render() {
   if (overlayImg) g.drawImage(overlayImg, 0, 0, L.w, L.h);
   resultURL = c.toDataURL('image/jpeg', .94);
   $('result').src = resultURL;
-  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('on', b.dataset.filter === filter));
 }
 
 /* ---------- download and print ---------- */
@@ -397,16 +442,24 @@ function show(name) {
 function home() { session++; shots = []; show('start'); }
 function resetIdle() {                 // return to start so the next guest doesn't see old photos
   clearTimeout(idleTimer);
-  if ($('review').classList.contains('active')) idleTimer = setTimeout(home, IDLE_MS);
+  if ($('review').classList.contains('active')) idleTimer = setTimeout(() => { if (cfg.autosave) download(resultURL); home(); }, IDLE_MS);
 }
 addEventListener('pointerdown', resetIdle);
 
 $('layouts').onclick = e => { if (e.target.dataset.layout) { cfg.layout = e.target.dataset.layout; persist(); applyCfg(); } };
-$('filters').onclick = async e => { if (e.target.dataset.filter) { filter = e.target.dataset.filter; await render(); await save(); } };
+$('filters').onclick = async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  setFilter(b.dataset.filter); await render(); await save();
+};
 $('startBtn').onclick = run;
 $('retakeBtn').onclick = run;
 $('cancelBtn').onclick = home;
-$('doneBtn').onclick = home;
+$('doneBtn').onclick = async () => {
+  if (cfg.autosave) download(resultURL);
+  if (cfg.autoprint) await print4x6();
+  home();
+};
 $('downloadBtn').onclick = () => download(resultURL);
 $('printBtn').onclick = print4x6;
 $('fullBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
