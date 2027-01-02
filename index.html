@@ -18,9 +18,18 @@
   button.on { outline:3px solid var(--accent); }
   button:disabled { opacity:.5; cursor:default; }
   .row { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:center; }
-  #filters { display:flex; gap:8px; width:100%; overflow-x:auto; padding:4px; flex:none; }
-  #filters button { flex:none; padding:4px; border-radius:12px; font-size:.8rem; display:flex; flex-direction:column; align-items:center; gap:4px; }
-  #filters canvas { width:76px; height:76px; border-radius:8px; }
+  .picker { display:flex; gap:8px; width:100%; overflow-x:auto; padding:4px; flex:none; }
+  .picker[hidden], #layouts button[hidden] { display:none; }
+  .picker button { flex:none; padding:4px; border-radius:12px; font-size:.8rem; display:flex; flex-direction:column; align-items:center; gap:4px; }
+  .picker canvas { width:76px; height:76px; border-radius:8px; }
+  #designs canvas { width:64px; height:96px; }
+  #tabs button { padding:8px 22px; }
+  #groups button { padding:4px 16px; font-size:.85rem; }
+  #groups[hidden] { display:none; }
+  #myDesigns { display:flex; flex-wrap:wrap; gap:10px; padding:8px 0; }
+  #myDesigns div { display:flex; flex-direction:column; align-items:center; gap:4px; font-size:.75rem; }
+  #myDesigns img { width:70px; height:105px; background:#888; border-radius:6px; }
+  #myDesigns button { padding:4px 10px; font-size:.75rem; }
   .corner { position:fixed; top:10px; right:10px; display:flex; gap:8px; z-index:5; }
   .corner button { padding:8px 14px; opacity:.6; }
 
@@ -65,7 +74,7 @@
   <h1 id="title"></h1>
   <p id="hint"></p>
   <div class="row" id="layouts">
-    <button data-layout="strip">Photo strip (4 shots)</button>
+    <button data-layout="strip">Photo strip (2 shots)</button>
     <button data-layout="grid">Grid (4 shots)</button>
     <button data-layout="single">Single shot</button>
   </div>
@@ -81,7 +90,18 @@
 
 <section class="screen" id="review">
   <img id="result" alt="Your photos">
-  <div id="filters"></div>
+  <div class="row" id="tabs">
+    <button data-tab="filters" class="on">Filters</button>
+    <button data-tab="designs">Designs</button>
+  </div>
+  <div id="filters" class="picker"></div>
+  <div class="row" id="groups" hidden>
+    <button data-group="all" class="on">All</button>
+    <button data-group="Kids">Kids</button>
+    <button data-group="Teens">Teens</button>
+    <button data-group="Adults">Adults</button>
+  </div>
+  <div id="designs" class="picker" hidden></div>
   <div class="row">
     <button id="retakeBtn">Retake</button>
     <button id="downloadBtn">Download</button>
@@ -98,10 +118,18 @@
   <label>Frame color <input type="color" id="s_frame"></label>
   <label>Button color <input type="color" id="s_accent"></label>
   <label>Logo (image) <input type="file" id="s_logo" accept="image/*"></label>
-  <label>Overlay design (transparent PNG) <input type="file" id="s_overlay" accept="image/png"></label>
-  <label>Allow photo strip (2x6 paper) <input type="checkbox" id="s_useStrip"></label>
-  <label>Allow grid (4x6 paper) <input type="checkbox" id="s_useGrid"></label>
-  <label>Allow single shot (4x6 paper) <input type="checkbox" id="s_useSingle"></label>
+  <h3 style="margin-top:14px">Overlay designs</h3>
+  <label>Fill the spaces between photos with the design <input type="checkbox" id="s_fillGaps"></label>
+  <label>Show sample designs <input type="checkbox" id="s_examples"></label>
+  <label>My design is for <select id="designFor">
+    <option value="all">All layouts</option><option value="strip">Photo strip</option>
+    <option value="grid">Grid</option><option value="single">Single shot</option></select></label>
+  <label>Upload my designs (PNG, 1200 x 1800) <input type="file" id="s_overlay" accept="image/png" multiple></label>
+  <div class="row" style="padding:8px 0"><button id="guideBtn">Download design guide for the layout above</button></div>
+  <div id="myDesigns"></div>
+  <label>Allow photo strip, 2 shots <input type="checkbox" id="s_useStrip"></label>
+  <label>Allow grid, 4 shots <input type="checkbox" id="s_useGrid"></label>
+  <label>Allow single shot <input type="checkbox" id="s_useSingle"></label>
   <label>Countdown seconds <input type="number" id="s_seconds" min="1" max="15"></label>
   <label>Mirror the camera <input type="checkbox" id="s_mirror"></label>
   <label>Camera <select id="s_camera"></select></label>
@@ -109,7 +137,7 @@
   <label>Print when guest taps Done <input type="checkbox" id="s_autoprint"></label>
   <label>Settings PIN (blank = none) <input type="password" id="s_pin" inputmode="numeric"></label>
   <div class="row" style="margin-top:16px">
-    <button id="clearImages">Remove logo &amp; designs</button>
+    <button id="clearImages">Remove logo</button>
     <button class="primary" id="saveSettings">Save</button>
   </div>
 </dialog>
@@ -133,8 +161,10 @@ const $ = id => document.getElementById(id);
 const video = $('video'), view = $('view'), galleryDlg = $('galleryDlg');
 
 const LAYOUTS = {
-  strip:  { shots:4, w:600,  h:1800, slots:[0,1,2,3].map(i => [40, 40 + i*385, 520, 365]) },
-  grid:   { shots:4, w:1200, h:1800, slots:[0,1,2,3].map(i => [50 + (i%2)*560, 50 + Math.floor(i/2)*760, 540, 740]) },
+  strip:  { shots:2, w:1200, h:1800, slots:[[50, 50, 1100, 760], [50, 830, 1100, 760]],
+            filled:[[50, 50, 1100, 740], [50, 850, 1100, 740]] },
+  grid:   { shots:4, w:1200, h:1800, slots:[0,1,2,3].map(i => [50 + (i%2)*560, 50 + Math.floor(i/2)*760, 540, 740]),
+            filled:[0,1,2,3].map(i => [50 + (i%2)*580, 50 + Math.floor(i/2)*790, 520, 730]) },
   single: { shots:1, w:1200, h:1800, slots:[[50, 50, 1100, 1500]] },
 };
 const FILTERS = {
@@ -160,15 +190,16 @@ const FILTERS = {
   drama:    ['Drama', 'contrast(1.4) saturate(1.2) brightness(.92)'],
 };
 const VIGNETTE = ['vintage', 'noir', 'retro', 'drama'];
+const slotsFor = key => (cfg.fillGaps && LAYOUTS[key].filled) || LAYOUTS[key].slots;
 const IDLE_MS = 90000;
 
 const defaults = { title:'Photo Booth', footer:'Thanks for coming!', date:true, frame:'#ffffff', accent:'#ff4f7b',
-  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, pin:'', layout:'strip', useStrip:true, useGrid:true, useSingle:true };
+  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, pin:'', layout:'strip', useStrip:true, useGrid:true, useSingle:true, examples:true, fillGaps:true };
 let cfg = { ...defaults };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('booth') || '{}')); } catch {}
 
 let shots = [], filter = 'none', stream = null, session = 0, idleTimer, resultURL = '', savedId = null;
-let logoImg = null, overlayImg = null;
+let logoImg = null, design = 'none', designList = [], base = null;
 
 /* ---------- settings ---------- */
 function persist() {
@@ -191,9 +222,9 @@ async function applyCfg() {
   });
   const several = Object.values(allowed).filter(Boolean).length > 1;
   $('hint').textContent = several ? 'Pick a layout, then tap Start' : 'Tap Start';
-  [logoImg, overlayImg] = await Promise.all([cfg.logo, cfg.overlay].map(loadImg));
+  logoImg = await loadImg(cfg.logo);
 }
-const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','pin','useStrip','useGrid','useSingle'];
+const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','pin','useStrip','useGrid','useSingle','examples','fillGaps'];
 const readFile = f => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f);
 });
@@ -206,6 +237,7 @@ $('settingsBtn').onclick = async () => {
     el.type === 'checkbox' ? el.checked = cfg[k] : el.value = cfg[k];
   }
   $('s_logo').value = $('s_overlay').value = '';
+  listMine();
   const sel = $('s_camera');
   sel.replaceChildren(new Option('Default', ''));
   try {
@@ -223,13 +255,13 @@ $('saveSettings').onclick = async () => {
   }
   cfg.seconds = Math.min(15, Math.max(1, parseInt(cfg.seconds) || 3));
   cfg.camera = $('s_camera').value;
-  for (const k of ['logo','overlay']) {
+  for (const k of ['logo']) {
     const f = $('s_' + k).files[0];
     if (f) cfg[k] = await readFile(f);
   }
   persist(); stopCamera(); await applyCfg(); $('settings').close(); show('start');
 };
-$('clearImages').onclick = () => { cfg.logo = cfg.overlay = ''; persist(); applyCfg(); };
+$('clearImages').onclick = () => { cfg.logo = ''; persist(); applyCfg(); };
 
 /* ---------- camera and capture ---------- */
 async function startCamera() {
@@ -248,7 +280,7 @@ function stopCamera() { stream?.getTracks().forEach(t => t.stop()); stream = nul
 
 // Crop the camera picture to the shape of the slot, so the preview matches the print.
 function drawCamera(canvas) {
-  const [, , sw, sh] = LAYOUTS[cfg.layout].slots[0];
+  const [, , sw, sh] = slotsFor(cfg.layout)[0];
   const ratio = sw / sh, vw = video.videoWidth, vh = video.videoHeight;
   if (!vw) return;
   const cw = Math.min(vw, vh * ratio), ch = cw / ratio;
@@ -286,7 +318,8 @@ async function run() {
     return;
   }
   if (id !== session) return;
-  shots = []; savedId = null; filter = 'none';
+  shots = []; savedId = null; filter = 'none'; design = 'none'; designGroup = 'all';
+  document.querySelectorAll('#groups button').forEach(b => b.classList.toggle('on', b.dataset.group === 'all'));
   preview();
   const total = LAYOUTS[cfg.layout].shots;
   for (let n = 0; n < total; n++) {
@@ -304,9 +337,12 @@ async function run() {
     await wait(900);
     if (id !== session) return;
   }
+  await loadDesigns();
+  if (id !== session) return;
   show('review');
   thumbnails();
   await render();
+  showTab('filters');
   await save();
 }
 
@@ -359,10 +395,11 @@ async function render() {
   c.width = L.w; c.height = L.h;
   const g = c.getContext('2d');
   g.fillStyle = cfg.frame; g.fillRect(0, 0, L.w, L.h);
-  shots.forEach((s, i) => g.drawImage(filtered(s), ...L.slots[i]));
+  const slots = slotsFor(cfg.layout);
+  shots.forEach((s, i) => g.drawImage(filtered(s), ...slots[i]));
 
   // Footer: logo or name, then footer text and date
-  const last = L.slots[L.slots.length - 1];
+  const last = slots[slots.length - 1];
   const top = last[1] + last[3], space = L.h - top;
   const n = parseInt(cfg.frame.slice(1), 16);
   const light = (.299*(n>>16) + .587*((n>>8)&255) + .114*(n&255)) > 140;
@@ -372,19 +409,228 @@ async function render() {
   if (logoImg) {
     const k = Math.min(max / logoImg.width, space * .52 / logoImg.height);
     const w = logoImg.width * k, h = logoImg.height * k;
-    g.drawImage(logoImg, (L.w - w) / 2, top + space * .33 - h / 2, w, h);
+    g.drawImage(logoImg, (L.w - w) / 2, top + space * .28 - h / 2, w, h);
   } else {
     g.font = `bold ${Math.round(space * .24)}px system-ui, sans-serif`;
-    g.fillText(cfg.title, L.w / 2, top + space * .34, max);
+    g.fillText(cfg.title, L.w / 2, top + space * .28, max);
   }
   g.font = `${Math.round(space * .13)}px system-ui, sans-serif`;
   const date = cfg.date ? new Date().toLocaleDateString(undefined, { year:'numeric', month:'long', day:'numeric' }) : '';
-  g.fillText([cfg.footer, date].filter(Boolean).join('  •  '), L.w / 2, top + space * .73, max);
+  g.fillText([cfg.footer, date].filter(Boolean).join('  •  '), L.w / 2, top + space * .64, max);
 
-  if (overlayImg) g.drawImage(overlayImg, 0, 0, L.w, L.h);
+  base = document.createElement('canvas');          // sheet without a design, for the design previews
+  base.width = L.w; base.height = L.h;
+  base.getContext('2d').drawImage(c, 0, 0);
+  designList.find(d => d.id === design)?.paint(g);
   resultURL = c.toDataURL('image/jpeg', .94);
   $('result').src = resultURL;
 }
+
+/* ---------- overlay designs ---------- */
+// Sample designs are drawn here, around the edges, so they work with every layout.
+function sheet(draw) {
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 1800;
+  draw(c.getContext('2d'));
+  return c;
+}
+function around(step, fn) {              // visit points along the four edges
+  let i = 0;
+  for (let x = 30; x <= 1170; x += step) { fn(x, 30, i++); fn(x, 1770, i++); }
+  for (let y = 30 + step; y < 1770 - step / 2; y += step) { fn(30, y, i++); fn(1170, y, i++); }
+}
+function dot(g, x, y, r, color) { g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+function heart(g, x, y, r, color) {
+  g.fillStyle = color; g.beginPath(); g.moveTo(x, y + r);
+  g.bezierCurveTo(x - r*1.8, y - r*.2, x - r*.8, y - r*1.4, x, y - r*.4);
+  g.bezierCurveTo(x + r*.8, y - r*1.4, x + r*1.8, y - r*.2, x, y + r); g.fill();
+}
+function star(g, x, y, r, color) {
+  g.fillStyle = color; g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5 - Math.PI / 2, d = i % 2 ? r * .45 : r;
+    g.lineTo(x + d * Math.cos(a), y + d * Math.sin(a));
+  }
+  g.fill();
+}
+const COLORS = ['#ff4f7b', '#ffb703', '#2ec4b6', '#7b5cff', '#3a86ff'];
+const SAMPLES = {
+  hearts:   ['Hearts',   g => around(95, (x, y, i) => heart(g, x, y, i % 2 ? 24 : 34, i % 2 ? '#ff9bb5' : '#e8335f'))],
+  stars:    ['Stars',    g => around(95, (x, y, i) => star(g, x, y, i % 2 ? 24 : 38, i % 2 ? '#ffd166' : '#f4a300'))],
+  confetti: ['Confetti', g => around(38, (x, y, i) => {
+    dot(g, x + (i*37 % 31) - 15, y + (i*53 % 31) - 15, 7 + i*7 % 9, COLORS[i % COLORS.length]);
+  })],
+  flowers:  ['Flowers',  g => around(130, (x, y, i) => {
+    for (let k = 0; k < 6; k++) dot(g, x + 24*Math.cos(k*Math.PI/3), y + 24*Math.sin(k*Math.PI/3), 17, i % 2 ? '#b79cff' : '#ff9bb5');
+    dot(g, x, y, 15, '#ffd166');
+  })],
+  gold:     ['Gold frame', g => {
+    g.strokeStyle = '#c9a227'; g.lineWidth = 16; g.strokeRect(14, 14, 1172, 1772);
+    g.lineWidth = 4; g.strokeRect(34, 34, 1132, 1732);
+    for (const [x, y] of [[34, 34], [1166, 34], [34, 1766], [1166, 1766]]) star(g, x, y, 34, '#c9a227');
+  }],
+  film:     ['Film',     g => {
+    g.fillStyle = '#111111'; g.fillRect(0, 0, 44, 1800); g.fillRect(1156, 0, 44, 1800);
+    g.fillStyle = '#ffffff';
+    for (let y = 16; y < 1800; y += 60) { g.fillRect(11, y, 22, 32); g.fillRect(1167, y, 22, 32); }
+  }],
+};
+// The spaces between the photos in the current layout, as [x, y, width, height]
+function gaps() {
+  const s = slotsFor(cfg.layout);
+  if (!cfg.fillGaps || s.length < 2) return [];
+  const below = s[0][1] + s[0][3];
+  if (s.length === 2) return [[44, below, 1112, s[1][1] - below]];
+  const right = s[0][0] + s[0][2];
+  return [[44, below, 1112, s[2][1] - below], [right, 44, s[1][0] - right, s[3][1] + s[3][3] - 44]];
+}
+function between(step, fn) {             // visit points along the middle of each gap
+  let i = 0;
+  for (const [x, y, w, h] of gaps()) {
+    const wide = w > h;
+    for (let d = step / 2; d < (wide ? w : h); d += step) {
+      const px = wide ? x + d : x + w / 2, py = wide ? y + h / 2 : y + d;
+      // leave the crossing point of a grid free for one picture only
+      if (!wide && gaps()[0][1] - 30 < py && py < gaps()[0][1] + gaps()[0][3] + 30) continue;
+      fn(px, py, i++);
+    }
+  }
+}
+function themed(color, icons) {
+  return g => {
+    g.fillStyle = color;
+    g.fillRect(0, 0, 1200, 44); g.fillRect(0, 1756, 1200, 44);
+    g.fillRect(0, 44, 44, 1712); g.fillRect(1156, 44, 44, 1712);
+    gaps().forEach(r => g.fillRect(...r));
+    g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#000000';
+    const put = (icon, x, y, size) => {
+      g.font = `${size}px "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif`;
+      g.fillText(icon, x, y);
+    };
+    around(150, (x, y, i) => put(icons[i % icons.length], x, y, 54));
+    between(110, (x, y, i) => put(icons[i % icons.length], x, y, 44));
+    [[70, 70], [1130, 70], [70, 1730], [1130, 1730]].forEach(([x, y], i) => put(icons[i % icons.length], x, y, 124));
+  };
+}
+const THEMES = [
+  // group, name, border colour, pictures
+  ['Kids',   'Jungle',      '#8fd18b', ['🦁','🐵','🌿','🐘']],
+  ['Kids',   'Dinosaurs',   '#c9e88a', ['🦖','🌴','🦕','🥚']],
+  ['Kids',   'Space',       '#27306b', ['🚀','🪐','👽','⭐']],
+  ['Kids',   'Under sea',   '#8fd8f5', ['🐠','🐙','🐬','🐚']],
+  ['Kids',   'Unicorn',     '#e6ccff', ['🦄','🌈','✨','🍭']],
+  ['Kids',   'Cowboy',      '#c89b6d', ['🤠','🌵','🐴','⭐']],
+  ['Kids',   'Pets',        '#ffe3a3', ['🐶','🐱','🐰','🐾']],
+  ['Teens',  'Anime style', '#ffd1e3', ['🌸','✨','🎀','💫']],
+  ['Teens',  'Gamer',       '#231b45', ['🎮','👾','🕹️','⚡']],
+  ['Teens',  'Music',       '#b9a6ff', ['🎧','🎵','🎸','🎤']],
+  ['Teens',  'Y2K',         '#bfe9ff', ['🦋','💿','💖','✨']],
+  ['Teens',  'Besties',     '#ffb3c7', ['💕','🍓','🎀','🧋']],
+  ['Adults', 'Wedding',     '#f4efe6', ['💍','🌿','🤍','🕊️']],
+  ['Adults', 'Birthday',    '#ffd166', ['🎂','🎈','🎉','🎁']],
+  ['Adults', 'Tropical',    '#7fd6c2', ['🌺','🌴','🍹','🦩']],
+  ['Adults', 'Party night', '#1b1b1b', ['🥂','✨','🪩','🎊']],
+  ['Adults', 'Christmas',   '#b3202a', ['🎄','🎅','❄️','🎁']],
+];
+const BETWEEN = {
+  hearts:   g => between(70,  (x, y, i) => heart(g, x, y, 17, i % 2 ? '#ff9bb5' : '#e8335f')),
+  stars:    g => between(70,  (x, y, i) => star(g, x, y, i % 2 ? 19 : 27, i % 2 ? '#ffd166' : '#f4a300')),
+  confetti: g => between(28,  (x, y, i) => dot(g, x, y + (i*53 % 31) - 15, 6 + i*7 % 7, COLORS[i % COLORS.length])),
+  flowers:  g => between(90,  (x, y, i) => {
+    for (let k = 0; k < 6; k++) dot(g, x + 13*Math.cos(k*Math.PI/3), y + 13*Math.sin(k*Math.PI/3), 10, i % 2 ? '#b79cff' : '#ff9bb5');
+    dot(g, x, y, 9, '#ffd166');
+  }),
+  gold:     g => { between(12, (x, y) => dot(g, x, y, 5, '#c9a227')); between(180, (x, y) => star(g, x, y, 25, '#c9a227')); },
+  film:     g => {
+    g.fillStyle = '#111111'; gaps().forEach(r => g.fillRect(...r));
+    between(60, (x, y) => { g.fillStyle = '#ffffff'; g.fillRect(x - 16, y - 11, 32, 22); });
+  },
+};
+const SAMPLE_GROUP = { hearts:'Adults', stars:'Kids', confetti:'Teens', flowers:'Adults', gold:'Adults', film:'Adults' };
+let designGroup = 'all';
+const mine = async () => (await store('readonly', s => s.getAll(), 'designs')) || [];
+async function loadDesigns() {           // the designs that fit the current layout
+  const samples = [
+    ...THEMES.map(([group, label, color, icons]) => ({ id:label, label, group, paint:themed(color, icons) })),
+    ...Object.entries(SAMPLES).map(([id, [label, paint]]) => ({ id, label, group:SAMPLE_GROUP[id], paint:g => { paint(g); BETWEEN[id](g); } })),
+  ];
+  const own = (await mine()).filter(d => d.layout === 'all' || d.layout === cfg.layout);
+  const uploaded = await Promise.all(own.map(async d => ({ id:d.id, label:d.label, img:await loadImg(d.url) })));
+  designList = [...uploaded.filter(d => d.img).map(d => ({ ...d, paint:g => g.drawImage(d.img, 0, 0, 1200, 1800) })),
+    ...(cfg.examples ? samples : [])];
+}
+function designThumbnails() {
+  $('designs').replaceChildren(...[{ id:'none', label:'None' },
+    ...designList.filter(d => designGroup === 'all' || !d.group || d.group === designGroup)].map(d => {
+    const b = document.createElement('button'), t = document.createElement('canvas');
+    t.width = 160; t.height = 240;
+    const g = t.getContext('2d');
+    g.drawImage(base, 0, 0, 160, 240);
+    if (d.paint) { g.save(); g.scale(160 / 1200, 240 / 1800); d.paint(g); g.restore(); }
+    const name = document.createElement('span'); name.textContent = d.label;
+    b.dataset.design = d.id; b.append(t, name); b.classList.toggle('on', d.id === design);
+    return b;
+  }));
+}
+function showTab(name) {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
+  $('filters').hidden = name !== 'filters';
+  $('designs').hidden = $('groups').hidden = name !== 'designs';
+  if (name === 'designs') designThumbnails();
+}
+async function addDesign(file, layout) {
+  const img = await loadImg(await readFile(file));
+  if (!img) return alert(file.name + ' could not be opened.');
+  const c = sheet(g => g.drawImage(img, 0, 0, 1200, 1800)), g = c.getContext('2d');
+  const slots = slotsFor(LAYOUTS[layout] ? layout : 'grid');
+  const covered = slots.every(([x, y, w, h]) => g.getImageData(x + w/2, y + h/2, 1, 1).data[3] > 250);
+  if (covered) return alert(file.name + ' would hide the photos. Make the photo areas transparent, then upload again.');
+  const entry = { id:'own' + Date.now() + Math.random(), label:file.name.replace(/\.png$/i, '').slice(0, 14), layout, url:c.toDataURL('image/png') };
+  if (!await store('readwrite', s => s.put(entry), 'designs')) alert(file.name + ' could not be saved. Check the free space on this device.');
+}
+async function listMine() {
+  const names = { all:'All layouts', strip:'Strip', grid:'Grid', single:'Single' };
+  $('myDesigns').replaceChildren(...(await mine()).map(d => {
+    const box = document.createElement('div'), img = new Image(), text = document.createElement('span'), del = document.createElement('button');
+    img.src = d.url; text.textContent = names[d.layout]; del.textContent = 'Delete';
+    del.onclick = async () => { await store('readwrite', s => s.delete(d.id), 'designs'); listMine(); };
+    box.append(img, text, del);
+    return box;
+  }));
+}
+// A picture showing where the photos go, to design on top of
+function downloadGuide() {
+  const key = $('designFor').value === 'all' ? 'grid' : $('designFor').value;
+  const c = sheet(g => {
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1200, 1800);
+    g.textAlign = 'center'; g.font = '40px sans-serif';
+    for (const [x, y, w, h] of slotsFor(key)) {
+      g.fillStyle = '#bbbbbb'; g.fillRect(x, y, w, h);
+      g.fillStyle = '#222222'; g.fillText('PHOTO (keep transparent)', x + w/2, y + h/2);
+    }
+    g.fillStyle = '#222222'; g.fillText('Name, footer and date print here', 600, 1710);
+  });
+  const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = `design-guide-${key}.png`; a.click();
+}
+$('groups').onclick = e => {
+  if (!e.target.dataset.group) return;
+  designGroup = e.target.dataset.group;
+  document.querySelectorAll('#groups button').forEach(b => b.classList.toggle('on', b === e.target));
+  $('designs').scrollLeft = 0;
+  designThumbnails();
+};
+$('tabs').onclick = e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); };
+$('designs').onclick = async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  design = b.dataset.design;
+  document.querySelectorAll('#designs button').forEach(x => x.classList.toggle('on', x === b));
+  await render(); await save();
+};
+$('s_overlay').onchange = async () => {
+  for (const f of $('s_overlay').files) await addDesign(f, $('designFor').value);
+  $('s_overlay').value = ''; listMine();
+};
+$('guideBtn').onclick = downloadGuide;
 
 /* ---------- download and print ---------- */
 function download(url, when = Date.now()) {
@@ -393,8 +639,7 @@ function download(url, when = Date.now()) {
 }
 async function print4x6() {
   const url = resultURL;
-  const size = cfg.layout === 'strip' ? '2in 6in' : '4in 6in';
-  $('pageSize').textContent = `@page { size:${size}; margin:0; }`;
+  $('pageSize').textContent = '@page { size:4in 6in; margin:0; }';
   const img = new Image(); img.src = url;
   await img.decode();
   $('printArea').replaceChildren(img);
@@ -404,17 +649,20 @@ async function print4x6() {
 /* ---------- gallery (stored in this browser) ---------- */
 const dbReady = new Promise(ok => {
   try {
-    const r = indexedDB.open('booth', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath:'id' });
+    const r = indexedDB.open('booth', 2);
+    r.onupgradeneeded = () => {
+      for (const name of ['photos', 'designs'])
+        if (!r.result.objectStoreNames.contains(name)) r.result.createObjectStore(name, { keyPath:'id' });
+    };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => ok(null);
   } catch { ok(null); }
 });
-async function store(mode, fn) {
+async function store(mode, fn, name = 'photos') {
   const db = await dbReady;
   if (!db) return;
   return new Promise(ok => {
-    const t = db.transaction('photos', mode), req = fn(t.objectStore('photos'));
+    const t = db.transaction(name, mode), req = fn(t.objectStore(name));
     t.oncomplete = () => ok(req.result);
     t.onerror = t.onabort = () => ok();
   });
@@ -477,6 +725,10 @@ addEventListener('keydown', e => {
 });
 
 applyCfg();
+if (cfg.overlay) {
+  store('readwrite', s => s.put({ id:'own-old', label:'My design', layout:'all', url:cfg.overlay }), 'designs')
+    .then(ok => { if (ok) { delete cfg.overlay; persist(); } });
+}
 </script>
 </body>
 </html>
