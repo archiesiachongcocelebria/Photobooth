@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photo Booth</title>
+<style>
+  :root { --accent:#ff4f7b; --bg:#17141f; --panel:#242030; --text:#f7f4fb; --muted:#aaa3bb; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); height:100vh; height:100dvh; overflow:hidden; }
+  .screen { display:none; height:100%; flex-direction:column; align-items:center; justify-content:center; gap:2vh; padding:2vh 2vw; }
+  .screen.active { display:flex; }
+  #start { justify-content:safe center; overflow-y:auto; }
+  h1 { font-size:clamp(28px,6vw,64px); text-align:center; }
+  p { color:var(--muted); text-align:center; }
+  button, .btn { font:inherit; font-weight:600; border:0; border-radius:999px; padding:14px 28px; cursor:pointer; background:var(--panel); color:var(--text); }
+  button.primary { background:var(--accent); color:#fff; font-size:1.3rem; padding:18px 48px; }
+  button.on { outline:3px solid var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:center; }
+  #filters { display:flex; gap:8px; width:100%; overflow-x:auto; padding:4px; flex:none; }
+  #filters button { flex:none; padding:4px; border-radius:12px; font-size:.8rem; display:flex; flex-direction:column; align-items:center; gap:4px; }
+  #filters canvas { width:76px; height:76px; border-radius:8px; }
+  .corner { position:fixed; top:10px; right:10px; display:flex; gap:8px; z-index:5; }
+  .corner button { padding:8px 14px; opacity:.6; }
+
+  #stage { position:relative; flex:1; min-height:0; width:100%; display:flex; align-items:center; justify-content:center; }
+  #view { max-width:100%; max-height:100%; border-radius:16px; background:#000; }
+  #count { position:absolute; font-size:30vh; font-weight:800; text-shadow:0 4px 30px #000a; }
+  #shotInfo { font-size:1.2rem; min-height:1.5em; }
+  #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; z-index:10; }
+
+  #result { flex:1; min-height:0; max-width:100%; object-fit:contain; box-shadow:0 10px 40px #0008; }
+
+  dialog { margin:auto; width:min(640px,94vw); max-height:90vh; border:0; border-radius:18px; background:var(--panel); color:var(--text); padding:24px; }
+  dialog::backdrop { background:#000b; }
+  dialog h2 { margin-bottom:12px; }
+  label { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:8px 0; border-bottom:1px solid #ffffff14; }
+  input[type=text], input[type=number], input[type=password], select { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid #555; background:var(--bg); color:var(--text); width:55%; }
+  input[type=file] { width:55%; font-size:.85rem; }
+  input[type=checkbox] { width:22px; height:22px; }
+  #gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px; margin:14px 0; }
+  #gallery img { width:100%; cursor:pointer; border-radius:6px; }
+
+  #printArea { display:none; }
+  @media print {
+    body { background:#fff; height:auto; overflow:visible; }
+    body > *:not(#printArea) { display:none !important; }
+    #printArea { display:block; }
+    html, body { margin:0; padding:0; }
+    #printArea img { display:block; width:100%; height:99.8vh; object-fit:contain; }
+  }
+</style>
+<style id="pageSize"></style>
+</head>
+<body>
+
+<div class="corner">
+  <button id="fullBtn" title="Full screen">⛶</button>
+  <button id="galleryBtn" title="Saved photos">🖼</button>
+  <button id="settingsBtn" title="Settings">⚙</button>
+</div>
+
+<section class="screen active" id="start">
+  <h1 id="title"></h1>
+  <p>Pick a layout, then tap Start</p>
+  <div class="row" id="layouts">
+    <button data-layout="strip">Photo strip (4 shots)</button>
+    <button data-layout="grid">Grid (4 shots)</button>
+    <button data-layout="single">Single shot</button>
+  </div>
+  <button class="primary" id="startBtn">Start</button>
+  <p id="error"></p>
+</section>
+
+<section class="screen" id="shoot">
+  <div id="shotInfo"></div>
+  <div id="stage"><canvas id="view"></canvas><div id="count"></div></div>
+  <button id="cancelBtn">Cancel</button>
+</section>
+
+<section class="screen" id="review">
+  <img id="result" alt="Your photos">
+  <div id="filters"></div>
+  <div class="row">
+    <button id="retakeBtn">Retake</button>
+    <button id="downloadBtn">Download</button>
+    <button id="printBtn">Print</button>
+    <button class="primary" id="doneBtn">Done</button>
+  </div>
+</section>
+
+<dialog id="settings">
+  <h2>Settings</h2>
+  <label>Event / business name <input type="text" id="s_title"></label>
+  <label>Footer text <input type="text" id="s_footer"></label>
+  <label>Show date on print <input type="checkbox" id="s_date"></label>
+  <label>Frame color <input type="color" id="s_frame"></label>
+  <label>Button color <input type="color" id="s_accent"></label>
+  <label>Logo (image) <input type="file" id="s_logo" accept="image/*"></label>
+  <label>Overlay design (transparent PNG) <input type="file" id="s_overlay" accept="image/png"></label>
+  <label>Countdown seconds <input type="number" id="s_seconds" min="1" max="15"></label>
+  <label>Mirror the camera <input type="checkbox" id="s_mirror"></label>
+  <label>Camera <select id="s_camera"></select></label>
+  <label>Auto-download when guest taps Done <input type="checkbox" id="s_autosave"></label>
+  <label>Print when guest taps Done <input type="checkbox" id="s_autoprint"></label>
+  <label>Strip print width in inches (height is 3x) <input type="number" id="s_stripWidth" min="1" max="2" step="0.05"></label>
+  <label>Design for the excess paper (4x6 upright) <input type="file" id="s_background" accept="image/*"></label>
+  <label>Settings PIN (blank = none) <input type="password" id="s_pin" inputmode="numeric"></label>
+  <div class="row" style="margin-top:16px">
+    <button id="clearImages">Remove logo &amp; designs</button>
+    <button class="primary" id="saveSettings">Save</button>
+  </div>
+</dialog>
+
+<dialog id="galleryDlg">
+  <h2>Saved photos</h2>
+  <p>Tap a photo to download it.</p>
+  <div id="gallery"></div>
+  <div class="row">
+    <button id="clearGallery">Delete all</button>
+    <button class="primary" onclick="galleryDlg.close()">Close</button>
+  </div>
+</dialog>
+
+<div id="flash"></div>
+<div id="printArea"></div>
+<video id="video" autoplay playsinline muted style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none"></video>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), view = $('view'), galleryDlg = $('galleryDlg');
+
+const LAYOUTS = {
+  strip:  { shots:4, w:600,  h:1800, slots:[0,1,2,3].map(i => [40, 40 + i*385, 520, 365]) },
+  grid:   { shots:4, w:1200, h:1800, slots:[0,1,2,3].map(i => [50 + (i%2)*560, 50 + Math.floor(i/2)*760, 540, 740]) },
+  single: { shots:1, w:1200, h:1800, slots:[[50, 50, 1100, 1500]] },
+};
+const FILTERS = {
+  none:     ['Original', 'none'],
+  vintage:  ['Vintage', 'sepia(.45) contrast(.9) brightness(1.06) saturate(1.25)'],
+  classic:  ['Classic', 'grayscale(1) contrast(1.25) brightness(1.03)'],
+  bw:       ['Black & white', 'grayscale(1)'],
+  noir:     ['Noir', 'grayscale(1) contrast(1.6) brightness(.9)'],
+  silver:   ['Silver', 'grayscale(1) contrast(.9) brightness(1.18)'],
+  sepia:    ['Sepia', 'sepia(1)'],
+  retro:    ['Retro', 'sepia(.3) saturate(1.4) contrast(1.05)', '#ff8a3d', 'soft-light'],
+  film:     ['Film', 'contrast(1.1) saturate(.85)', '#1d3b5c', 'screen'],
+  faded:    ['Faded', 'contrast(.8) brightness(1.12) saturate(.75)'],
+  warm:     ['Warm', 'sepia(.25) saturate(1.35) brightness(1.03)'],
+  golden:   ['Golden', 'brightness(1.05) saturate(1.15)', '#ffc04d', 'soft-light'],
+  cool:     ['Cool', 'hue-rotate(12deg) saturate(.9) brightness(1.05)'],
+  ocean:    ['Ocean', 'saturate(1.05)', '#1f8fd6', 'soft-light'],
+  rosy:     ['Rosy', 'brightness(1.06) saturate(1.05)', '#ff6fa5', 'soft-light'],
+  lavender: ['Lavender', 'brightness(1.06) saturate(.9)', '#9b6bff', 'soft-light'],
+  pastel:   ['Pastel', 'brightness(1.18) contrast(.85) saturate(.85)', '#ffd6e8', 'multiply'],
+  vivid:    ['Vivid', 'saturate(1.6) contrast(1.12)'],
+  soft:     ['Soft', 'brightness(1.12) contrast(.88) saturate(.9)'],
+  drama:    ['Drama', 'contrast(1.4) saturate(1.2) brightness(.92)'],
+};
+const VIGNETTE = ['vintage', 'noir', 'retro', 'drama'];
+const IDLE_MS = 90000;
+
+const defaults = { title:'Photo Booth', footer:'Thanks for coming!', date:true, frame:'#ffffff', accent:'#ff4f7b',
+  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, stripWidth:1.25, background:'', pin:'', layout:'strip' };
+let cfg = { ...defaults };
+try { Object.assign(cfg, JSON.parse(localStorage.getItem('booth') || '{}')); } catch {}
+
+let shots = [], filter = 'none', stream = null, session = 0, idleTimer, resultURL = '', savedId = null;
+let logoImg = null, overlayImg = null, backgroundImg = null;
+
+/* ---------- settings ---------- */
+function persist() {
+  try { localStorage.setItem('booth', JSON.stringify(cfg)); }
+  catch { alert('Could not save settings. Try smaller logo/overlay images.'); }
+}
+const loadImg = src => new Promise(ok => {
+  if (!src) return ok(null);
+  const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src;
+});
+async function applyCfg() {
+  $('title').textContent = cfg.title;
+  document.title = cfg.title;
+  document.documentElement.style.setProperty('--accent', cfg.accent);
+  document.querySelectorAll('#layouts button').forEach(b => b.classList.toggle('on', b.dataset.layout === cfg.layout));
+  [logoImg, overlayImg, backgroundImg] = await Promise.all([cfg.logo, cfg.overlay, cfg.background].map(loadImg));
+}
+const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','stripWidth','pin'];
+const readFile = f => new Promise((ok, no) => {
+  const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f);
+});
+
+$('settingsBtn').onclick = async () => {
+  if (cfg.pin && prompt('Enter PIN') !== cfg.pin) return;
+  clearTimeout(idleTimer);
+  for (const k of fields) {
+    const el = $('s_' + k);
+    el.type === 'checkbox' ? el.checked = cfg[k] : el.value = cfg[k];
+  }
+  $('s_logo').value = $('s_overlay').value = $('s_background').value = '';
+  const sel = $('s_camera');
+  sel.replaceChildren(new Option('Default', ''));
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput' && d.deviceId);
+    cams.forEach((c, i) => sel.add(new Option(c.label || 'Camera ' + (i + 1), c.deviceId)));
+  } catch {}
+  sel.value = cfg.camera;
+  $('settings').showModal();
+};
+$('saveSettings').onclick = async () => {
+  for (const k of fields) {
+    const el = $('s_' + k);
+    cfg[k] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  cfg.seconds = Math.min(15, Math.max(1, parseInt(cfg.seconds) || 3));
+  cfg.stripWidth = Math.min(2, Math.max(1, parseFloat(cfg.stripWidth) || 1.25));
+  cfg.camera = $('s_camera').value;
+  for (const k of ['logo','overlay','background']) {
+    const f = $('s_' + k).files[0];
+    if (f) cfg[k] = await readFile(f);
+  }
+  persist(); stopCamera(); await applyCfg(); $('settings').close(); show('start');
+};
+$('clearImages').onclick = () => { cfg.logo = cfg.overlay = cfg.background = ''; persist(); applyCfg(); };
+
+/* ---------- camera and capture ---------- */
+async function startCamera() {
+  if (stream && stream.active) return;
+  const size = { width:{ ideal:1920 }, height:{ ideal:1080 } };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: cfg.camera ? { ...size, deviceId:{ exact:cfg.camera } } : size });
+  } catch (e) {
+    if (!cfg.camera) throw e;
+    stream = await navigator.mediaDevices.getUserMedia({ video:size });
+  }
+  video.srcObject = stream;
+  await video.play();
+}
+function stopCamera() { stream?.getTracks().forEach(t => t.stop()); stream = null; }
+
+// Crop the camera picture to the shape of the slot, so the preview matches the print.
+function drawCamera(canvas) {
+  const [, , sw, sh] = LAYOUTS[cfg.layout].slots[0];
+  const ratio = sw / sh, vw = video.videoWidth, vh = video.videoHeight;
+  if (!vw) return;
+  const cw = Math.min(vw, vh * ratio), ch = cw / ratio;
+  canvas.width = Math.round(cw); canvas.height = Math.round(ch);
+  const g = canvas.getContext('2d');
+  if (cfg.mirror) { g.translate(canvas.width, 0); g.scale(-1, 1); }
+  g.drawImage(video, (vw - cw) / 2, (vh - ch) / 2, cw, ch, 0, 0, canvas.width, canvas.height);
+}
+function preview() {
+  if (!$('shoot').classList.contains('active')) return;
+  drawCamera(view);
+  requestAnimationFrame(preview);
+}
+let audio;
+function beep(freq, len) {
+  try {
+    audio ||= new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; g.gain.value = .15;
+    o.connect(g).connect(audio.destination); o.start(); o.stop(audio.currentTime + len);
+  } catch {}
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+async function run() {
+  const id = ++session;
+  $('error').textContent = ''; $('count').textContent = ''; $('shotInfo').textContent = 'Starting camera…';
+  clearTimeout(idleTimer);
+  show('shoot');
+  try { await startCamera(); }
+  catch (e) {
+    if (id !== session) return;
+    show('start');
+    $('error').textContent = 'Camera not available (' + e.name + '). Allow camera access and check that no other app is using it.';
+    return;
+  }
+  if (id !== session) return;
+  shots = []; savedId = null; filter = 'none';
+  preview();
+  const total = LAYOUTS[cfg.layout].shots;
+  for (let n = 0; n < total; n++) {
+    $('shotInfo').textContent = `Photo ${n + 1} of ${total}. Get ready!`;
+    for (let s = cfg.seconds; s > 0; s--) {
+      $('count').textContent = s; beep(660, .12);
+      await wait(1000);
+      if (id !== session) return;
+    }
+    $('count').textContent = '';
+    const c = document.createElement('canvas');
+    drawCamera(c); shots.push(c);
+    beep(1200, .25);
+    $('flash').animate([{ opacity:1 }, { opacity:0 }], { duration:400 });
+    await wait(900);
+    if (id !== session) return;
+  }
+  show('review');
+  thumbnails();
+  await render();
+  await save();
+}
+
+/* ---------- composing the print ---------- */
+function filtered(src, name = filter) {
+  if (name === 'none') return src;
+  const [, adjust, tint, blend] = FILTERS[name];
+  const c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d');
+  g.filter = adjust;
+  g.drawImage(src, 0, 0);
+  g.filter = 'none';
+  if (tint) {
+    g.globalCompositeOperation = blend;
+    g.globalAlpha = .75; g.fillStyle = tint; g.fillRect(0, 0, c.width, c.height);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  }
+  if (VIGNETTE.includes(name)) {       // darkened corners
+    const x = c.width / 2, y = c.height / 2, r = Math.hypot(x, y);
+    const v = g.createRadialGradient(x, y, r * .5, x, y, r);
+    v.addColorStop(0, 'rgba(20,10,0,0)'); v.addColorStop(1, 'rgba(20,10,0,.5)');
+    g.fillStyle = v; g.fillRect(0, 0, c.width, c.height);
+  }
+  return c;
+}
+function setFilter(name) {
+  filter = name;
+  document.querySelectorAll('#filters button').forEach(b => b.classList.toggle('on', b.dataset.filter === name));
+}
+// A small sample of the guest's first photo in every filter
+function thumbnails() {
+  const src = shots[0], side = Math.min(src.width, src.height);
+  const small = document.createElement('canvas');
+  small.width = small.height = 160;
+  small.getContext('2d').drawImage(src, (src.width - side) / 2, (src.height - side) / 2, side, side, 0, 0, 160, 160);
+  $('filters').replaceChildren(...Object.entries(FILTERS).map(([key, [label]]) => {
+    const b = document.createElement('button'), t = document.createElement('canvas');
+    t.width = t.height = 160;
+    t.getContext('2d').drawImage(filtered(small, key), 0, 0);
+    b.dataset.filter = key; b.append(t, label);
+    return b;
+  }));
+  $('filters').scrollLeft = 0;
+  setFilter('none');
+}
+async function render() {
+  const L = LAYOUTS[cfg.layout];
+  const c = document.createElement('canvas');
+  c.width = L.w; c.height = L.h;
+  const g = c.getContext('2d');
+  g.fillStyle = cfg.frame; g.fillRect(0, 0, L.w, L.h);
+  shots.forEach((s, i) => g.drawImage(filtered(s), ...L.slots[i]));
+
+  // Footer: logo or name, then footer text and date
+  const last = L.slots[L.slots.length - 1];
+  const top = last[1] + last[3], space = L.h - top;
+  const n = parseInt(cfg.frame.slice(1), 16);
+  const light = (.299*(n>>16) + .587*((n>>8)&255) + .114*(n&255)) > 140;
+  g.fillStyle = light ? '#1a1a1a' : '#ffffff';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const max = L.w - 60;
+  if (logoImg) {
+    const k = Math.min(max / logoImg.width, space * .52 / logoImg.height);
+    const w = logoImg.width * k, h = logoImg.height * k;
+    g.drawImage(logoImg, (L.w - w) / 2, top + space * .33 - h / 2, w, h);
+  } else {
+    g.font = `bold ${Math.round(space * .24)}px system-ui, sans-serif`;
+    g.fillText(cfg.title, L.w / 2, top + space * .34, max);
+  }
+  g.font = `${Math.round(space * .13)}px system-ui, sans-serif`;
+  const date = cfg.date ? new Date().toLocaleDateString(undefined, { year:'numeric', month:'long', day:'numeric' }) : '';
+  g.fillText([cfg.footer, date].filter(Boolean).join('  •  '), L.w / 2, top + space * .73, max);
+
+  if (overlayImg) g.drawImage(overlayImg, 0, 0, L.w, L.h);
+  resultURL = c.toDataURL('image/jpeg', .94);
+  $('result').src = resultURL;
+}
+
+/* ---------- download and print ---------- */
+function download(url, when = Date.now()) {
+  const a = document.createElement('a');
+  a.href = url; a.download = `photobooth-${when}.jpg`; a.click();
+}
+async function print4x6() {
+  let url = resultURL;
+  if (cfg.layout === 'strip') {          // one strip in the top-left corner of a 4x6 (300 dpi)
+    const img = await loadImg(resultURL);
+    const c = document.createElement('canvas'); c.width = 1200; c.height = 1800;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+    const bg = backgroundImg || overlayImg;
+    if (bg) {                            // fill the sheet without stretching the design
+      const k = Math.max(c.width / bg.width, c.height / bg.height);
+      g.drawImage(bg, (c.width - bg.width * k) / 2, (c.height - bg.height * k) / 2, bg.width * k, bg.height * k);
+    }
+    const w = Math.round(cfg.stripWidth * 300), h = w * 3;
+    g.drawImage(img, 0, 0, w, h);
+    g.strokeStyle = '#999999'; g.lineWidth = 2; g.strokeRect(-1, -1, w + 2, h + 2);   // cut lines
+    url = c.toDataURL('image/jpeg', .94);
+  }
+  $('pageSize').textContent = '@page { size:4in 6in; margin:0; }';
+  const img = new Image(); img.src = url;
+  await img.decode();
+  $('printArea').replaceChildren(img);
+  window.print();
+}
+
+/* ---------- gallery (stored in this browser) ---------- */
+const dbReady = new Promise(ok => {
+  try {
+    const r = indexedDB.open('booth', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('photos', { keyPath:'id' });
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => ok(null);
+  } catch { ok(null); }
+});
+async function store(mode, fn) {
+  const db = await dbReady;
+  if (!db) return;
+  return new Promise(ok => {
+    const t = db.transaction('photos', mode), req = fn(t.objectStore('photos'));
+    t.oncomplete = () => ok(req.result);
+    t.onerror = t.onabort = () => ok();
+  });
+}
+async function save() {               // changing the filter overwrites the same entry
+  savedId ||= Date.now();
+  await store('readwrite', s => s.put({ id:savedId, url:resultURL }));
+}
+$('galleryBtn').onclick = async () => {
+  if (cfg.pin && prompt('Enter PIN') !== cfg.pin) return;
+  clearTimeout(idleTimer);
+  const all = (await store('readonly', s => s.getAll())) || [];
+  $('gallery').replaceChildren(...all.reverse().map(p => {
+    const i = new Image(); i.src = p.url; i.onclick = () => download(p.url, p.id); return i;
+  }));
+  galleryDlg.showModal();
+};
+$('clearGallery').onclick = async () => {
+  if (!confirm('Delete all saved photos? This cannot be undone.')) return;
+  await store('readwrite', s => s.clear());
+  $('gallery').replaceChildren();
+};
+
+/* ---------- navigation ---------- */
+function show(name) {
+  document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
+  document.querySelector('.corner').style.display = name === 'start' ? 'flex' : 'none';
+  resetIdle();
+}
+function home() { session++; shots = []; show('start'); }
+function resetIdle() {                 // return to start so the next guest doesn't see old photos
+  clearTimeout(idleTimer);
+  if ($('review').classList.contains('active')) idleTimer = setTimeout(() => { if (cfg.autosave) download(resultURL); home(); }, IDLE_MS);
+}
+addEventListener('pointerdown', resetIdle);
+
+$('layouts').onclick = e => { if (e.target.dataset.layout) { cfg.layout = e.target.dataset.layout; persist(); applyCfg(); } };
+$('filters').onclick = async e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  setFilter(b.dataset.filter); await render(); await save();
+};
+$('startBtn').onclick = run;
+$('retakeBtn').onclick = run;
+$('cancelBtn').onclick = home;
+$('doneBtn').onclick = async () => {
+  if (cfg.autosave) download(resultURL);
+  if (cfg.autoprint) await print4x6();
+  home();
+};
+$('downloadBtn').onclick = () => download(resultURL);
+$('printBtn').onclick = print4x6;
+$('fullBtn').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+
+// Space or Enter starts a session, so a USB or Bluetooth button can act as the shutter
+addEventListener('keydown', e => {
+  if ((e.code === 'Space' || e.code === 'Enter') && $('start').classList.contains('active') && !document.querySelector('dialog[open]')) {
+    e.preventDefault(); if (!e.repeat) run();
+  }
+});
+
+applyCfg();
+</script>
+</body>
+</html>
