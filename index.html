@@ -104,10 +104,10 @@
   <label>Camera <select id="s_camera"></select></label>
   <label>Auto-download when guest taps Done <input type="checkbox" id="s_autosave"></label>
   <label>Print when guest taps Done <input type="checkbox" id="s_autoprint"></label>
-  <label>Print two strips on one 4x6 (cut in half) <input type="checkbox" id="s_stripTwoUp"></label>
+  <label>Design for the excess paper (4x6 upright) <input type="file" id="s_background" accept="image/*"></label>
   <label>Settings PIN (blank = none) <input type="password" id="s_pin" inputmode="numeric"></label>
   <div class="row" style="margin-top:16px">
-    <button id="clearImages">Remove logo &amp; overlay</button>
+    <button id="clearImages">Remove logo &amp; designs</button>
     <button class="primary" id="saveSettings">Save</button>
   </div>
 </dialog>
@@ -161,12 +161,12 @@ const VIGNETTE = ['vintage', 'noir', 'retro', 'drama'];
 const IDLE_MS = 90000;
 
 const defaults = { title:'Photo Booth', footer:'Thanks for coming!', date:true, frame:'#ffffff', accent:'#ff4f7b',
-  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, stripTwoUp:false, pin:'', layout:'strip' };
+  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, background:'', pin:'', layout:'strip' };
 let cfg = { ...defaults };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('booth') || '{}')); } catch {}
 
 let shots = [], filter = 'none', stream = null, session = 0, idleTimer, resultURL = '', savedId = null;
-let logoImg = null, overlayImg = null;
+let logoImg = null, overlayImg = null, backgroundImg = null;
 
 /* ---------- settings ---------- */
 function persist() {
@@ -182,9 +182,9 @@ async function applyCfg() {
   document.title = cfg.title;
   document.documentElement.style.setProperty('--accent', cfg.accent);
   document.querySelectorAll('#layouts button').forEach(b => b.classList.toggle('on', b.dataset.layout === cfg.layout));
-  [logoImg, overlayImg] = await Promise.all([loadImg(cfg.logo), loadImg(cfg.overlay)]);
+  [logoImg, overlayImg, backgroundImg] = await Promise.all([cfg.logo, cfg.overlay, cfg.background].map(loadImg));
 }
-const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','stripTwoUp','pin'];
+const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','pin'];
 const readFile = f => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f);
 });
@@ -196,7 +196,7 @@ $('settingsBtn').onclick = async () => {
     const el = $('s_' + k);
     el.type === 'checkbox' ? el.checked = cfg[k] : el.value = cfg[k];
   }
-  $('s_logo').value = $('s_overlay').value = '';
+  $('s_logo').value = $('s_overlay').value = $('s_background').value = '';
   const sel = $('s_camera');
   sel.replaceChildren(new Option('Default', ''));
   try {
@@ -213,13 +213,13 @@ $('saveSettings').onclick = async () => {
   }
   cfg.seconds = Math.min(15, Math.max(1, parseInt(cfg.seconds) || 3));
   cfg.camera = $('s_camera').value;
-  for (const k of ['logo','overlay']) {
+  for (const k of ['logo','overlay','background']) {
     const f = $('s_' + k).files[0];
     if (f) cfg[k] = await readFile(f);
   }
   persist(); stopCamera(); await applyCfg(); $('settings').close(); show('start');
 };
-$('clearImages').onclick = () => { cfg.logo = cfg.overlay = ''; persist(); applyCfg(); };
+$('clearImages').onclick = () => { cfg.logo = cfg.overlay = cfg.background = ''; persist(); applyCfg(); };
 
 /* ---------- camera and capture ---------- */
 async function startCamera() {
@@ -383,16 +383,22 @@ function download(url, when = Date.now()) {
 }
 async function print4x6() {
   let url = resultURL;
-  const twoUp = cfg.layout === 'strip' && cfg.stripTwoUp;
-  if (twoUp) {                           // two strips side by side on one 4x6, cut down the middle
+  if (cfg.layout === 'strip') {          // one 2x6 strip on the left half of a 4x6 (300 dpi)
     const img = await loadImg(resultURL);
     const c = document.createElement('canvas'); c.width = 1200; c.height = 1800;
     const g = c.getContext('2d');
-    g.drawImage(img, 0, 0); g.drawImage(img, 600, 0);
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+    const bg = backgroundImg;               // otherwise the excess stays blank
+    if (bg) {                            // fill the sheet without stretching the design
+      const k = Math.max(c.width / bg.width, c.height / bg.height);
+      g.drawImage(bg, (c.width - bg.width * k) / 2, (c.height - bg.height * k) / 2, bg.width * k, bg.height * k);
+    }
+    const w = 600, h = 1800;
+    g.drawImage(img, 0, 0, w, h);
+    g.strokeStyle = '#999999'; g.lineWidth = 2; g.strokeRect(-1, -1, w + 2, h + 2);   // cut line
     url = c.toDataURL('image/jpeg', .94);
   }
-  const size = cfg.layout === 'strip' && !twoUp ? '2in 6in' : '4in 6in';
-  $('pageSize').textContent = `@page { size:${size}; margin:0; }`;
+  $('pageSize').textContent = '@page { size:4in 6in; margin:0; }';
   const img = new Image(); img.src = url;
   await img.decode();
   $('printArea').replaceChildren(img);
