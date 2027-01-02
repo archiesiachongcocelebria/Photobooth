@@ -77,6 +77,7 @@
     <button data-layout="strip">Photo strip (2 shots)</button>
     <button data-layout="grid">Grid (4 shots)</button>
     <button data-layout="single">Single shot</button>
+    <button data-layout="party">Party template (3 shots)</button>
   </div>
   <button class="primary" id="startBtn">Start</button>
   <p id="error"></p>
@@ -122,14 +123,17 @@
   <label>Fill the spaces between photos with the design <input type="checkbox" id="s_fillGaps"></label>
   <label>Show sample designs <input type="checkbox" id="s_examples"></label>
   <label>My design is for <select id="designFor">
-    <option value="all">All layouts</option><option value="strip">Photo strip</option>
-    <option value="grid">Grid</option><option value="single">Single shot</option></select></label>
-  <label>Upload my designs (PNG, 1200 x 1800) <input type="file" id="s_overlay" accept="image/png" multiple></label>
+    <option value="all">All except party</option><option value="strip">Photo strip</option>
+    <option value="grid">Grid</option><option value="single">Single shot</option><option value="party">Party template (1800 x 1200)</option></select></label>
+  <label>Upload my designs (PNG) <input type="file" id="s_overlay" accept="image/png" multiple></label>
   <div class="row" style="padding:8px 0"><button id="guideBtn">Download design guide for the layout above</button></div>
   <div id="myDesigns"></div>
   <label>Allow photo strip, 2 shots <input type="checkbox" id="s_useStrip"></label>
   <label>Allow grid, 4 shots <input type="checkbox" id="s_useGrid"></label>
   <label>Allow single shot <input type="checkbox" id="s_useSingle"></label>
+  <label>Allow party template, 3 shots <input type="checkbox" id="s_useParty"></label>
+  <label>Party greeting <input type="text" id="s_partyLine"></label>
+  <label>Celebrant name <input type="text" id="s_partyName"></label>
   <label>Countdown seconds <input type="number" id="s_seconds" min="1" max="15"></label>
   <label>Mirror the camera <input type="checkbox" id="s_mirror"></label>
   <label>Camera <select id="s_camera"></select></label>
@@ -165,6 +169,7 @@ const LAYOUTS = {
             filled:[[50, 50, 1100, 740], [50, 850, 1100, 740]] },
   grid:   { shots:4, w:1200, h:1800, slots:[0,1,2,3].map(i => [50 + (i%2)*560, 50 + Math.floor(i/2)*760, 540, 740]),
             filled:[0,1,2,3].map(i => [50 + (i%2)*580, 50 + Math.floor(i/2)*790, 520, 730]) },
+  party:  { shots:3, w:1800, h:1200, slots:[[60, 60, 1040, 780], [1180, 60, 560, 420], [1180, 520, 560, 420]] },
   single: { shots:1, w:1200, h:1800, slots:[[50, 50, 1100, 1500]] },
 };
 const FILTERS = {
@@ -194,7 +199,8 @@ const slotsFor = key => (cfg.fillGaps && LAYOUTS[key].filled) || LAYOUTS[key].sl
 const IDLE_MS = 90000;
 
 const defaults = { title:'Photo Booth', footer:'Thanks for coming!', date:true, frame:'#ffffff', accent:'#ff4f7b',
-  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, pin:'', layout:'strip', useStrip:true, useGrid:true, useSingle:true, examples:true, fillGaps:true };
+  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, pin:'', layout:'strip', useStrip:true, useGrid:true, useSingle:true, examples:true, fillGaps:true,
+  useParty:true, partyName:'Your Name', partyLine:'Happy Birthday' };
 let cfg = { ...defaults };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('booth') || '{}')); } catch {}
 
@@ -214,7 +220,7 @@ async function applyCfg() {
   $('title').textContent = cfg.title;
   document.title = cfg.title;
   document.documentElement.style.setProperty('--accent', cfg.accent);
-  const allowed = { strip:cfg.useStrip, grid:cfg.useGrid, single:cfg.useSingle };
+  const allowed = { strip:cfg.useStrip, grid:cfg.useGrid, single:cfg.useSingle, party:cfg.useParty };
   if (!allowed[cfg.layout]) cfg.layout = Object.keys(allowed).find(k => allowed[k]) || 'strip';
   document.querySelectorAll('#layouts button').forEach(b => {
     b.hidden = !allowed[b.dataset.layout];
@@ -224,7 +230,7 @@ async function applyCfg() {
   $('hint').textContent = several ? 'Pick a layout, then tap Start' : 'Tap Start';
   logoImg = await loadImg(cfg.logo);
 }
-const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','pin','useStrip','useGrid','useSingle','examples','fillGaps'];
+const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','pin','useStrip','useGrid','useSingle','examples','fillGaps','useParty','partyLine','partyName'];
 const readFile = f => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f);
 });
@@ -248,7 +254,7 @@ $('settingsBtn').onclick = async () => {
   $('settings').showModal();
 };
 $('saveSettings').onclick = async () => {
-  if (!['useStrip','useGrid','useSingle'].some(k => $('s_' + k).checked)) return alert('Allow at least one layout.');
+  if (!['useStrip','useGrid','useSingle','useParty'].some(k => $('s_' + k).checked)) return alert('Allow at least one layout.');
   for (const k of fields) {
     const el = $('s_' + k);
     cfg[k] = el.type === 'checkbox' ? el.checked : el.value;
@@ -406,7 +412,8 @@ async function render() {
   g.fillStyle = light ? '#1a1a1a' : '#ffffff';
   g.textAlign = 'center'; g.textBaseline = 'middle';
   const max = L.w - 60;
-  if (logoImg) {
+  if (cfg.layout === 'party') { /* the template draws the text */ }
+  else if (logoImg) {
     const k = Math.min(max / logoImg.width, space * .52 / logoImg.height);
     const w = logoImg.width * k, h = logoImg.height * k;
     g.drawImage(logoImg, (L.w - w) / 2, top + space * .28 - h / 2, w, h);
@@ -416,7 +423,7 @@ async function render() {
   }
   g.font = `${Math.round(space * .13)}px system-ui, sans-serif`;
   const date = cfg.date ? new Date().toLocaleDateString(undefined, { year:'numeric', month:'long', day:'numeric' }) : '';
-  g.fillText([cfg.footer, date].filter(Boolean).join('  •  '), L.w / 2, top + space * .64, max);
+  if (cfg.layout !== 'party') g.fillText([cfg.footer, date].filter(Boolean).join('  •  '), L.w / 2, top + space * .64, max);
 
   base = document.createElement('canvas');          // sheet without a design, for the design previews
   base.width = L.w; base.height = L.h;
@@ -428,8 +435,8 @@ async function render() {
 
 /* ---------- overlay designs ---------- */
 // Sample designs are drawn here, around the edges, so they work with every layout.
-function sheet(draw) {
-  const c = document.createElement('canvas'); c.width = 1200; c.height = 1800;
+function sheet(draw, w = 1200, h = 1800) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d'));
   return c;
 }
@@ -547,25 +554,81 @@ const BETWEEN = {
 };
 const SAMPLE_GROUP = { hearts:'Adults', stars:'Kids', confetti:'Teens', flowers:'Adults', gold:'Adults', film:'Adults' };
 let designGroup = 'all';
+function oval(g, x, y, rx, ry, color, turn = 0) { g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, turn, 0, Math.PI * 2); g.fill(); }
+const eyes = (g, x, y, gap) => [-gap, gap].forEach(d => { dot(g, x + d, y, 13, '#222222'); dot(g, x + d + 4, y - 4, 4, '#ffffff'); });
+const smile = (g, x, y, r) => { g.strokeStyle = '#222222'; g.lineWidth = 6; g.beginPath(); g.arc(x, y, r, .2 * Math.PI, .8 * Math.PI); g.stroke(); };
+function elephant(g) {
+  [-1, 1].forEach(d => { oval(g, d*105, -10, 80, 95, '#8fa3b8'); oval(g, d*110, -10, 48, 62, '#f4b6c2'); });
+  oval(g, 0, 0, 105, 100, '#a9bccd');
+  g.strokeStyle = '#a9bccd'; g.lineWidth = 50; g.lineCap = 'round';
+  g.beginPath(); g.moveTo(0, 30); g.bezierCurveTo(0, 130, 20, 160, 75, 130); g.stroke();
+  eyes(g, 0, -20, 40);
+}
+function lion(g) {
+  for (let i = 0; i < 14; i++) dot(g, 100 * Math.cos(i * Math.PI / 7), 100 * Math.sin(i * Math.PI / 7), 40, '#d9731a');
+  dot(g, 0, 0, 100, '#ffbe3d');
+  oval(g, 0, 40, 48, 36, '#ffe9b8'); oval(g, 0, 22, 20, 13, '#5a3418');
+  eyes(g, 0, -20, 36); smile(g, 0, 32, 26);
+}
+function monkey(g) {
+  [-1, 1].forEach(d => { dot(g, d*95, 0, 40, '#8a5a36'); dot(g, d*95, 0, 22, '#f2c9a0'); });
+  dot(g, 0, 0, 95, '#8a5a36');
+  [-30, 30].forEach(x => dot(g, x, -15, 44, '#f2c9a0')); oval(g, 0, 35, 66, 48, '#f2c9a0');
+  eyes(g, 0, -15, 30); smile(g, 0, 25, 32);
+}
+function giraffe(g) {
+  g.fillStyle = '#ffd15c'; g.fillRect(-35, 30, 70, 260);
+  [-1, 1].forEach(d => { g.fillRect(d*35 - 7, -130, 14, 60); dot(g, d*35, -132, 16, '#8a5a36'); oval(g, d*80, -50, 38, 18, '#ffd15c', d * -.5); });
+  oval(g, 0, -10, 65, 85, '#ffd15c'); oval(g, 0, 42, 55, 35, '#f6e0a8');
+  [[-12, 130], [14, 200], [-8, 260], [28, -60]].forEach(([x, y]) => dot(g, x, y, 17, '#b87a2a'));
+  eyes(g, 0, -20, 28); smile(g, 0, 30, 24);
+}
+function jungle(g) {
+  const slots = LAYOUTS.party.slots;
+  g.save();                                   // background everywhere except the photo windows
+  g.beginPath(); g.rect(0, 0, 1800, 1200); slots.forEach(r => g.rect(...r)); g.clip('evenodd');
+  g.fillStyle = '#a8dd7a'; g.fillRect(0, 0, 1800, 1200);
+  for (let i = 0; i < 70; i++) oval(g, i*263 % 1800, i*151 % 1200, 60, 24, i % 2 ? '#8fcc62' : '#bce892', i);
+  g.restore();
+  g.lineWidth = 14; g.strokeStyle = '#ffffff'; slots.forEach(r => g.strokeRect(...r));
+  for (let i = 0; i < 26; i++) {              // leaves along the top and sides
+    oval(g, i * 72, 12 + i % 3 * 8, 62, 24, i % 2 ? '#2e8b3d' : '#4caf50', (i % 5 - 2) * .35);
+    if (i < 13) [10, 1790].forEach(x => oval(g, x, 90 + i * 88, 55, 22, i % 2 ? '#2e8b3d' : '#4caf50', (i % 3 - 1) * .8 + 1.5));
+  }
+  const place = (fn, x, y, k) => { g.save(); g.translate(x, y); g.scale(k, k); fn(g); g.restore(); };
+  g.fillStyle = '#8a5a36'; g.beginPath(); g.roundRect(220, 905, 730, 235, 40); g.fill();   // wooden sign
+  g.fillStyle = '#fff4d6'; g.beginPath(); g.roundRect(240, 925, 690, 195, 28); g.fill();
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#2e7d32'; g.font = 'bold 54px system-ui, sans-serif'; g.fillText(cfg.partyLine, 585, 970, 650);
+  g.fillStyle = '#e8590c'; g.font = '900 104px system-ui, sans-serif'; g.fillText(cfg.partyName, 585, 1060, 650);
+  place(lion, 150, 1055, .95);
+  place(monkey, 1135, 95, .65);
+  place(giraffe, 1055, 990, .85);
+  place(elephant, 1450, 1030, .92);
+}
 const mine = async () => (await store('readonly', s => s.getAll(), 'designs')) || [];
 async function loadDesigns() {           // the designs that fit the current layout
   const samples = [
     ...THEMES.map(([group, label, color, icons]) => ({ id:label, label, group, paint:themed(color, icons) })),
     ...Object.entries(SAMPLES).map(([id, [label, paint]]) => ({ id, label, group:SAMPLE_GROUP[id], paint:g => { paint(g); BETWEEN[id](g); } })),
   ];
-  const own = (await mine()).filter(d => d.layout === 'all' || d.layout === cfg.layout);
+  const party = cfg.layout === 'party';
+  const own = (await mine()).filter(d => d.layout === cfg.layout || (!party && d.layout === 'all'));
   const uploaded = await Promise.all(own.map(async d => ({ id:d.id, label:d.label, img:await loadImg(d.url) })));
-  designList = [...uploaded.filter(d => d.img).map(d => ({ ...d, paint:g => g.drawImage(d.img, 0, 0, 1200, 1800) })),
-    ...(cfg.examples ? samples : [])];
+  designList = [...uploaded.filter(d => d.img).map(d => ({ ...d, paint:g => g.drawImage(d.img, 0, 0, LAYOUTS[cfg.layout].w, LAYOUTS[cfg.layout].h) })),
+    ...(party ? [{ id:'jungle', label:'Jungle party', paint:jungle }, ...PARTY.map(t => ({ id:t[0], label:t[0], paint:partyTheme(t) }))] : cfg.examples ? samples : [])];
+  if (party) design = designList[0].id;
 }
 function designThumbnails() {
-  $('designs').replaceChildren(...[{ id:'none', label:'None' },
+  const L = LAYOUTS[cfg.layout], tw = L.w > L.h ? 240 : 160, th = L.w > L.h ? 160 : 240;
+  $('designs').replaceChildren(...[...(cfg.layout === 'party' ? [] : [{ id:'none', label:'None' }]),
     ...designList.filter(d => designGroup === 'all' || !d.group || d.group === designGroup)].map(d => {
     const b = document.createElement('button'), t = document.createElement('canvas');
-    t.width = 160; t.height = 240;
+    t.width = tw; t.height = th;
+    t.style.width = tw * .4 + 'px'; t.style.height = th * .4 + 'px';
     const g = t.getContext('2d');
-    g.drawImage(base, 0, 0, 160, 240);
-    if (d.paint) { g.save(); g.scale(160 / 1200, 240 / 1800); d.paint(g); g.restore(); }
+    g.drawImage(base, 0, 0, tw, th);
+    if (d.paint) { g.save(); g.scale(tw / L.w, th / L.h); d.paint(g); g.restore(); }
     const name = document.createElement('span'); name.textContent = d.label;
     b.dataset.design = d.id; b.append(t, name); b.classList.toggle('on', d.id === design);
     return b;
@@ -574,13 +637,15 @@ function designThumbnails() {
 function showTab(name) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
   $('filters').hidden = name !== 'filters';
-  $('designs').hidden = $('groups').hidden = name !== 'designs';
+  $('designs').hidden = name !== 'designs';
+  $('groups').hidden = name !== 'designs' || cfg.layout === 'party';
   if (name === 'designs') designThumbnails();
 }
 async function addDesign(file, layout) {
   const img = await loadImg(await readFile(file));
   if (!img) return alert(file.name + ' could not be opened.');
-  const c = sheet(g => g.drawImage(img, 0, 0, 1200, 1800)), g = c.getContext('2d');
+  const { w:sw, h:sh } = LAYOUTS[layout] || LAYOUTS.grid;
+  const c = sheet(g => g.drawImage(img, 0, 0, sw, sh), sw, sh), g = c.getContext('2d');
   const slots = slotsFor(LAYOUTS[layout] ? layout : 'grid');
   const covered = slots.every(([x, y, w, h]) => g.getImageData(x + w/2, y + h/2, 1, 1).data[3] > 250);
   if (covered) return alert(file.name + ' would hide the photos. Make the photo areas transparent, then upload again.');
@@ -588,7 +653,7 @@ async function addDesign(file, layout) {
   if (!await store('readwrite', s => s.put(entry), 'designs')) alert(file.name + ' could not be saved. Check the free space on this device.');
 }
 async function listMine() {
-  const names = { all:'All layouts', strip:'Strip', grid:'Grid', single:'Single' };
+  const names = { all:'All except party', strip:'Strip', grid:'Grid', single:'Single', party:'Party' };
   $('myDesigns').replaceChildren(...(await mine()).map(d => {
     const box = document.createElement('div'), img = new Image(), text = document.createElement('span'), del = document.createElement('button');
     img.src = d.url; text.textContent = names[d.layout]; del.textContent = 'Delete';
@@ -601,14 +666,14 @@ async function listMine() {
 function downloadGuide() {
   const key = $('designFor').value === 'all' ? 'grid' : $('designFor').value;
   const c = sheet(g => {
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 1200, 1800);
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, g.canvas.width, g.canvas.height);
     g.textAlign = 'center'; g.font = '40px sans-serif';
     for (const [x, y, w, h] of slotsFor(key)) {
       g.fillStyle = '#bbbbbb'; g.fillRect(x, y, w, h);
       g.fillStyle = '#222222'; g.fillText('PHOTO (keep transparent)', x + w/2, y + h/2);
     }
-    g.fillStyle = '#222222'; g.fillText('Name, footer and date print here', 600, 1710);
-  });
+    g.fillStyle = '#222222'; if (key !== 'party') g.fillText('Name, footer and date print here', 600, 1710);
+  }, LAYOUTS[key].w, LAYOUTS[key].h);
   const a = document.createElement('a'); a.href = c.toDataURL('image/png'); a.download = `design-guide-${key}.png`; a.click();
 }
 $('groups').onclick = e => {
@@ -632,6 +697,51 @@ $('s_overlay').onchange = async () => {
 };
 $('guideBtn').onclick = downloadGuide;
 
+/* ---------- more party templates ---------- */
+// background, background pictures, border pictures, four big pictures, sign edge, sign, greeting colour, name colour
+const PARTY = [
+  ['Cartoon fun',  '#7fd3ff', ['☁️'],          ['🎈','⭐','🌈','🍭'], ['🐶','🐸','🐼','🦊'], '#ff4f7b', '#fff8e1', '#1d4ed8', '#e11d48'],
+  ['Anime style',  '#ffd6e7', ['🌸'],          ['🌸','✨','🎀','💫'], ['🐱','🌸','🍡','🐰'], '#e75480', '#ffffff', '#7c3aed', '#db2777'],
+  ['Oppa style',   '#d9c8ff', ['💜'],          ['🫰','💜','✨','🎤'], ['🫰','🎤','💖','🎧'], '#6d28d9', '#ffffff', '#6d28d9', '#db2777'],
+  ['Movie night',  '#3b0d14', ['⭐'],          ['🎬','🍿','🎞️','⭐'], ['🍿','🎬','🎥','🥤'], '#c9a227', '#111111', '#ffffff', '#ffd54a'],
+  ['Superhero',    '#1e40af', ['⚡'],          ['⚡','💥','⭐','🛡️'], ['🦸','💥','🦸‍♀️','⚡'], '#111111', '#ffe11a', '#b91c1c', '#1e3a8a'],
+  ['Princess',     '#f9c9e8', ['✨'],          ['👑','💖','✨','🌷'], ['👸','🦄','🏰','👑'], '#c9a227', '#fff7fb', '#a21caf', '#be185d'],
+  ['Space',        '#141b45', ['✨'],          ['🚀','🪐','⭐','🌙'], ['👨‍🚀','👽','🛸','🚀'], '#6d7cff', '#ffffff', '#3730a3', '#c2410c'],
+  ['Under the sea','#8fd8f5', ['🫧'],          ['🐠','🐚','🌊','⭐'], ['🐙','🐬','🐢','🐠'], '#0369a1', '#effcff', '#0369a1', '#0f766e'],
+  ['Cowboy',       '#d9ae7c', ['🌵'],          ['⭐','🌵','🐴','👢'], ['🤠','🐴','🌵','🐮'], '#6b3f1d', '#fff1d6', '#7c2d12', '#b45309'],
+  ['Christmas',    '#0f5132', ['❄️'],          ['🎄','🎁','❄️','🔔'], ['🎅','⛄','🦌','🎄'], '#b3202a', '#fffaf0', '#166534', '#b91c1c'],
+  ['Elegant',      '#f4efe6', ['🤍'],          ['🌿','🤍','🌿','✨'], ['💐','🕊️','🥂','💍'], '#c9a227', '#ffffff', '#57534e', '#8a6d1d'],
+];
+function partyTheme([, bg, pattern, edge, big, rim, sign, hello, name]) {
+  return g => {
+    const slots = LAYOUTS.party.slots;
+    const put = (icon, x, y, size, turn = 0) => {
+      g.save(); g.translate(x, y); g.rotate(turn);
+      g.fillStyle = '#000000'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `${size}px "Segoe UI Emoji", "Noto Color Emoji", "Apple Color Emoji", sans-serif`;
+      g.fillText(icon, 0, 0); g.restore();
+    };
+    g.save();                              // background everywhere except the photo windows
+    g.beginPath(); g.rect(0, 0, 1800, 1200); slots.forEach(r => g.rect(...r)); g.clip('evenodd');
+    g.fillStyle = bg; g.fillRect(0, 0, 1800, 1200);
+    g.globalAlpha = .35;
+    for (let i = 0; i < 60; i++) put(pattern[i % pattern.length], i*263 % 1800, i*151 % 1200, 64, (i % 5 - 2) * .25);
+    g.restore();
+    g.lineWidth = 14; g.strokeStyle = '#ffffff'; slots.forEach(r => g.strokeRect(...r));
+    for (let i = 0; i < 15; i++) put(edge[i % edge.length], 40 + i * 123, 26, 54);
+    for (let i = 1; i < 9; i++) { put(edge[i % edge.length], 26, i * 100, 46); put(edge[(i + 2) % edge.length], 1774, i * 100, 46); }
+    g.fillStyle = rim; g.beginPath(); g.roundRect(220, 905, 730, 235, 40); g.fill();
+    g.fillStyle = sign; g.beginPath(); g.roundRect(240, 925, 690, 195, 28); g.fill();
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = hello; g.font = 'bold 54px system-ui, sans-serif'; g.fillText(cfg.partyLine, 585, 970, 650);
+    g.fillStyle = name; g.font = '900 104px system-ui, sans-serif'; g.fillText(cfg.partyName, 585, 1060, 650);
+    put(big[0], 125, 1045, 180, -.12);
+    put(big[1], 1070, 1040, 165, .1);
+    put(big[2], 1330, 1055, 185, -.08);
+    put(big[3], 1610, 1055, 185, .1);
+  };
+}
+
 /* ---------- download and print ---------- */
 function download(url, when = Date.now()) {
   const a = document.createElement('a');
@@ -639,7 +749,7 @@ function download(url, when = Date.now()) {
 }
 async function print4x6() {
   const url = resultURL;
-  $('pageSize').textContent = '@page { size:4in 6in; margin:0; }';
+  $('pageSize').textContent = `@page { size:${cfg.layout === 'party' ? '6in 4in' : '4in 6in'}; margin:0; }`;
   const img = new Image(); img.src = url;
   await img.decode();
   $('printArea').replaceChildren(img);
