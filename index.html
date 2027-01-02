@@ -63,7 +63,7 @@
 
 <section class="screen active" id="start">
   <h1 id="title"></h1>
-  <p>Pick a layout, then tap Start</p>
+  <p id="hint"></p>
   <div class="row" id="layouts">
     <button data-layout="strip">Photo strip (4 shots)</button>
     <button data-layout="grid">Grid (4 shots)</button>
@@ -99,12 +99,14 @@
   <label>Button color <input type="color" id="s_accent"></label>
   <label>Logo (image) <input type="file" id="s_logo" accept="image/*"></label>
   <label>Overlay design (transparent PNG) <input type="file" id="s_overlay" accept="image/png"></label>
+  <label>Allow photo strip (2x6 paper) <input type="checkbox" id="s_useStrip"></label>
+  <label>Allow grid (4x6 paper) <input type="checkbox" id="s_useGrid"></label>
+  <label>Allow single shot (4x6 paper) <input type="checkbox" id="s_useSingle"></label>
   <label>Countdown seconds <input type="number" id="s_seconds" min="1" max="15"></label>
   <label>Mirror the camera <input type="checkbox" id="s_mirror"></label>
   <label>Camera <select id="s_camera"></select></label>
   <label>Auto-download when guest taps Done <input type="checkbox" id="s_autosave"></label>
   <label>Print when guest taps Done <input type="checkbox" id="s_autoprint"></label>
-  <label>Design for the excess paper (4x6 upright) <input type="file" id="s_background" accept="image/*"></label>
   <label>Settings PIN (blank = none) <input type="password" id="s_pin" inputmode="numeric"></label>
   <div class="row" style="margin-top:16px">
     <button id="clearImages">Remove logo &amp; designs</button>
@@ -161,12 +163,12 @@ const VIGNETTE = ['vintage', 'noir', 'retro', 'drama'];
 const IDLE_MS = 90000;
 
 const defaults = { title:'Photo Booth', footer:'Thanks for coming!', date:true, frame:'#ffffff', accent:'#ff4f7b',
-  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, background:'', pin:'', layout:'strip' };
+  logo:'', overlay:'', seconds:3, mirror:true, camera:'', autosave:false, autoprint:false, pin:'', layout:'strip', useStrip:true, useGrid:true, useSingle:true };
 let cfg = { ...defaults };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('booth') || '{}')); } catch {}
 
 let shots = [], filter = 'none', stream = null, session = 0, idleTimer, resultURL = '', savedId = null;
-let logoImg = null, overlayImg = null, backgroundImg = null;
+let logoImg = null, overlayImg = null;
 
 /* ---------- settings ---------- */
 function persist() {
@@ -181,10 +183,17 @@ async function applyCfg() {
   $('title').textContent = cfg.title;
   document.title = cfg.title;
   document.documentElement.style.setProperty('--accent', cfg.accent);
-  document.querySelectorAll('#layouts button').forEach(b => b.classList.toggle('on', b.dataset.layout === cfg.layout));
-  [logoImg, overlayImg, backgroundImg] = await Promise.all([cfg.logo, cfg.overlay, cfg.background].map(loadImg));
+  const allowed = { strip:cfg.useStrip, grid:cfg.useGrid, single:cfg.useSingle };
+  if (!allowed[cfg.layout]) cfg.layout = Object.keys(allowed).find(k => allowed[k]) || 'strip';
+  document.querySelectorAll('#layouts button').forEach(b => {
+    b.hidden = !allowed[b.dataset.layout];
+    b.classList.toggle('on', b.dataset.layout === cfg.layout);
+  });
+  const several = Object.values(allowed).filter(Boolean).length > 1;
+  $('hint').textContent = several ? 'Pick a layout, then tap Start' : 'Tap Start';
+  [logoImg, overlayImg] = await Promise.all([cfg.logo, cfg.overlay].map(loadImg));
 }
-const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','pin'];
+const fields = ['title','footer','date','frame','accent','seconds','mirror','autosave','autoprint','pin','useStrip','useGrid','useSingle'];
 const readFile = f => new Promise((ok, no) => {
   const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f);
 });
@@ -196,7 +205,7 @@ $('settingsBtn').onclick = async () => {
     const el = $('s_' + k);
     el.type === 'checkbox' ? el.checked = cfg[k] : el.value = cfg[k];
   }
-  $('s_logo').value = $('s_overlay').value = $('s_background').value = '';
+  $('s_logo').value = $('s_overlay').value = '';
   const sel = $('s_camera');
   sel.replaceChildren(new Option('Default', ''));
   try {
@@ -207,19 +216,20 @@ $('settingsBtn').onclick = async () => {
   $('settings').showModal();
 };
 $('saveSettings').onclick = async () => {
+  if (!['useStrip','useGrid','useSingle'].some(k => $('s_' + k).checked)) return alert('Allow at least one layout.');
   for (const k of fields) {
     const el = $('s_' + k);
     cfg[k] = el.type === 'checkbox' ? el.checked : el.value;
   }
   cfg.seconds = Math.min(15, Math.max(1, parseInt(cfg.seconds) || 3));
   cfg.camera = $('s_camera').value;
-  for (const k of ['logo','overlay','background']) {
+  for (const k of ['logo','overlay']) {
     const f = $('s_' + k).files[0];
     if (f) cfg[k] = await readFile(f);
   }
   persist(); stopCamera(); await applyCfg(); $('settings').close(); show('start');
 };
-$('clearImages').onclick = () => { cfg.logo = cfg.overlay = cfg.background = ''; persist(); applyCfg(); };
+$('clearImages').onclick = () => { cfg.logo = cfg.overlay = ''; persist(); applyCfg(); };
 
 /* ---------- camera and capture ---------- */
 async function startCamera() {
@@ -382,23 +392,9 @@ function download(url, when = Date.now()) {
   a.href = url; a.download = `photobooth-${when}.jpg`; a.click();
 }
 async function print4x6() {
-  let url = resultURL;
-  if (cfg.layout === 'strip') {          // one 2x6 strip on the left half of a 4x6 (300 dpi)
-    const img = await loadImg(resultURL);
-    const c = document.createElement('canvas'); c.width = 1200; c.height = 1800;
-    const g = c.getContext('2d');
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
-    const bg = backgroundImg;               // otherwise the excess stays blank
-    if (bg) {                            // fill the sheet without stretching the design
-      const k = Math.max(c.width / bg.width, c.height / bg.height);
-      g.drawImage(bg, (c.width - bg.width * k) / 2, (c.height - bg.height * k) / 2, bg.width * k, bg.height * k);
-    }
-    const w = 600, h = 1800;
-    g.drawImage(img, 0, 0, w, h);
-    g.strokeStyle = '#999999'; g.lineWidth = 2; g.strokeRect(-1, -1, w + 2, h + 2);   // cut line
-    url = c.toDataURL('image/jpeg', .94);
-  }
-  $('pageSize').textContent = '@page { size:4in 6in; margin:0; }';
+  const url = resultURL;
+  const size = cfg.layout === 'strip' ? '2in 6in' : '4in 6in';
+  $('pageSize').textContent = `@page { size:${size}; margin:0; }`;
   const img = new Image(); img.src = url;
   await img.decode();
   $('printArea').replaceChildren(img);
